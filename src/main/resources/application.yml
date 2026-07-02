@@ -18,7 +18,7 @@ spring:
 # Relative paths are resolved against the directory the app is run from.
 comment:
   storage:
-    location: ./uploaded-comments
+    location: /tmp/uploaded-comments
 
 # Shared secret the Android app must send in the X-API-Key header.
 # If left unset, the filter rejects ALL requests rather than silently allowing them —
