@@ -175,6 +175,71 @@ and you can remove the network security config / cleartext exception added earli
 
 If you're testing against the **self-signed** cert from Option A, the app will reject the TLS handshake unless you explicitly trust that cert. That means adding a network security config with a `<trust-anchors>` pointing at your dev cert — fine for a local testing build, but don't ship an app trusting a self-signed cert to real users, since it defeats the point of certificate validation. Let me know if you want that config added for a dev build.
 
+## Restricting who can post (API key)
+
+Every request to `/api/comments` must include a matching `X-API-Key` header, checked by
+`ApiKeyAuthFilter`. There's no default key — if `API_KEY` isn't set, the filter rejects
+*everything* rather than silently allowing unauthenticated requests through.
+
+```bash
+# generate a key
+openssl rand -hex 32
+
+# run with it
+API_KEY=paste-the-generated-key \
+SERVER_SSL_ENABLED=true SERVER_SSL_KEYSTORE_PASSWORD=changeit SERVER_PORT=443 \
+java -jar target/comment-backend-1.0.0.jar
+```
+
+Use the exact same value in the Android app's `local.properties` (`COMMENT_API_KEY=...`)
+— see that project's README.
+
+Test it:
+```bash
+# missing key -> 401
+curl -i -X POST https://localhost/api/comments -H "Content-Type: application/json" \
+  -d '{"transcript":"test"}' -k
+  
+curl -i -X POST http://localhost:8082/api/comments -H "Content-Type: application/json" \
+  -d '{"transcript":"test"}'
+
+# correct key -> 201
+curl -i -X POST https://localhost/api/comments \
+  -H "Content-Type: application/json" -H "X-API-Key: paste-the-generated-key" \
+  -d '{"transcript":"test"}' -k
+
+curl -i -X POST http://localhost:8082/api/comments \
+  -H "Content-Type: application/json" -H "X-API-Key: 3b99f391c4a3de07532614567c7cfe88df88d36cbc232f81199e354eed609b2a" \
+  -d '{"transcript":"test"}'
+```
+
+### What this does and doesn't protect against
+
+A shared secret like this stops opportunistic traffic — bots scanning for open endpoints,
+someone stumbling on the URL, casual scraping. It does **not** stop someone who has your
+APK and is willing to decompile it: `BuildConfig.API_KEY` is a string constant sitting
+in the compiled app, and tools like `jadx` extract it in seconds regardless of ProGuard/R8
+minification (renaming a field doesn't hide its *value*). So this key proves "the caller
+knows a secret I distributed," not "the caller is a genuine, unmodified copy of my app."
+
+If you need the latter — e.g. this endpoint becomes valuable enough that someone might
+bother extracting the key and writing their own client — the real tool for that is
+**Android's Play Integrity API**. At a high level: the app requests an attestation token
+from Google Play services, your backend sends that token to Google's verification API,
+and Google tells you whether the request came from your actual app package, correctly
+signed, on a genuine (non-rooted/non-emulated) device, installed via Play. That's a
+meaningfully bigger lift than an API key — it requires linking the app to a Play Console
+project, and the backend needs to call Google's API on every request (or cache short-lived
+verdicts) — so it's not included here, but say the word if you want it wired up.
+
+### Other layers worth having regardless
+
+- **Rate limiting** per IP or per key, so even a leaked key can't be used to hammer the
+  endpoint or fill your disk.
+- **A key-rotation plan** — since this key can't be un-leaked once it's out, have a way
+  to issue a new one and invalidate the old one without a full redeploy (e.g. read it from
+  a secrets manager instead of a plain env var, or support two valid keys during rotation).
+
 ## Testing it with curl
 
 These assume the default plain-HTTP setup on port 8080. If you've switched to
@@ -213,13 +278,25 @@ this behind HTTPS (e.g. a reverse proxy with a real cert, or a tool like
 
 ## Notes on hardening for real deployment
 
-This is intentionally minimal — no auth, no database, no virus scanning of
-uploads. Before exposing it beyond your local network, consider:
-- Adding authentication (API key header, or full OAuth if this sits behind a
-  broader system) — right now anyone who can reach the port can write files.
+This is intentionally minimal — no database, no virus scanning of uploads, and
+the API key auth added above stops unauthenticated traffic but not a
+determined attacker with your key. Before exposing this beyond your local
+network, also consider:
 - Validating/limiting audio content-type and running it through a scanner if
   untrusted users can reach this endpoint.
 - Moving from local disk to object storage (S3, GCS, etc.) if you need this
   to run on ephemeral infrastructure (e.g. most container platforms wipe
   local disk on redeploy).
-- Rate limiting, since each request writes to disk.
+- Rate limiting, since each request writes to disk (see API key section above).
+
+# Build the docker container
+```bash
+docker build -t comment-backend-app:1.0 .
+```
+```bash
+docker save -o comment-backend-app.tar comment-backend-app:1.0
+```
+Transfer to docker server and then
+```bash
+docker load -i comment-backend-app.tar
+```
