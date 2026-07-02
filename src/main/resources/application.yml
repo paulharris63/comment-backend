@@ -1,0 +1,25 @@
+server:
+  port: ${SERVER_PORT:8082}
+  ssl:
+    enabled: ${SERVER_SSL_ENABLED:false}
+    key-store: ${SERVER_SSL_KEYSTORE:classpath:keystore.p12}
+    key-store-password: ${SERVER_SSL_KEYSTORE_PASSWORD:changeit}
+    key-store-type: PKCS12
+    key-alias: ${SERVER_SSL_KEY_ALIAS:comment-backend}
+
+spring:
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 20MB
+      max-request-size: 25MB
+
+# Where comments (transcript + optional audio) get written on disk.
+# Relative paths are resolved against the directory the app is run from.
+comment:
+  storage:
+    location: /tmp/uploaded-comments
+
+logging:
+  level:
+    com.example.commentbackend: INFO

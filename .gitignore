@@ -1,0 +1,8 @@
+target/
+uploaded-comments/
+src/main/resources/keystore.p12
+.idea/
+*.iml
+.vscode/
+.DS_Store
+comment-backend-app.tar
